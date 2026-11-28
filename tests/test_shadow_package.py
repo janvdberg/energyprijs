@@ -1061,3 +1061,50 @@ async def test_shadow_ontladen_verkoopstak_wint_van_ruimtetak_v195(hass):
     st = hass.states.get("sensor.shadow_status")
     assert st.state == "Ontladen", \
         f"uit 0.30 >= max(eis IN, floor 0.20 + marge H) moet verkopen, got {st.state}"
+
+
+async def test_shadow_in_reserve_grens_v1911(hass):
+    """v1.9.11: grens in_reserve = soc < flor OF kwh_nog < 0.5, én de dubbele
+    `<= flor`-definitie lager in de template is verwijderd (die overschreef
+    deze grens en dempte de Laad-tak — de live-misser van 28 nov '26). Bij
+    flor=20, C=92 is kwh_nog(20)=0 → in_reserve True → Laad-tak vuurt als
+    in_nu + w + m < V − H; anders Spaar. Controlegrens: SOC 21 (kwh_nog 0.92)
+    is buiten de reserve-tak."""
+    await _setup_shadow(hass)
+    # flor 20 = default accu_reserve_pct (HELPERS_DEFAULTS); expliciet zetten
+    # zodat de test niet meekleurt aan een andere fixture-restwaarde.
+    hass.states.async_set("input_number.accu_reserve_pct", "20")
+    await _zet_prev(hass, "")
+    # Dure nu-in (0.40): laden loont nooit → geen Laad-tak, wél Spaar want
+    # SOC == flor → in_reserve (kern 1.9.11: met de dubbele definitie viel
+    # deze render door naar de prijsketen met bandgedrag).
+    await _trig(hass, 20)
+    await _zet_daglijst(hass, _daglijst_piek_met_pv(0.40, 0.30, 0.30, 0.30))
+    await _trig(hass, 20)
+    st = hass.states.get("sensor.shadow_status")
+    assert st.state == "Spaar", \
+        f"SOC==flor met dure nu-in moet Spaar (in_reserve), got {st.state}"
+    # Nu onlaadbaar duur (0.40 ≥ V+H) maar straks goedkoop in het zonvenster
+    # (PV-herlaad 0.05): in_reserve mag níét blind Laden — de accu heeft geen
+    # kWh boven flor om te verkopen, dus de uitkomst is Spaar (net voor het
+    # huis, zon later in de accu). Dit is precies de live-misser van 28 nov:
+    # vóór 1.9.11 was SOC==flor niet in_reserve en viel de keten hier door
+    # naar Neutraal; mét de fix resteert Spaar, ook als laden later loont.
+    await _trig(hass, 20)
+    await _zet_daglijst(hass, _daglijst_piek_met_pv(0.40, 0.30, 0.05, 0.60))
+    await _trig(hass, 20)
+    st = hass.states.get("sensor.shadow_status")
+    assert st.state == "Spaar", \
+        f"SOC==flor, duur nu + goedkoop PV-herlaad straks: hoort Spaar, got {st.state}"
+    # Controlegrens: SOC 21 (flor+1, kwh_nog = 0.92 ≥ 0.5) → NOT in_reserve.
+    # De binary_sensor.shadow_accu_blokkade is bewust GEEN controlegrens hier:
+    # die is puur soc ≤ flor (v1.9.7-contract) en zou op 21 on staan zolang de
+    # statussensor niet herberekend is — los van de besluitvorming. Check het
+    # besluit zelf: bij dure nu-in (0.40) valt de keten zonder in_reserve door
+    # naar Neutraal (geen enkele tak vuurt), niet naar Laden/Spaar geforceerd.
+    await _trig(hass, 21)
+    st = hass.states.get("sensor.shadow_status")
+    assert st.state == "Neutraal", \
+        f"SOC 21 (buiten reserve) met dure nu-in hoort Neutraal, got {st.state}"
+
+

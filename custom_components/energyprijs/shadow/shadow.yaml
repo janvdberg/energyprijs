@@ -461,8 +461,17 @@ template:
              v1.9.2 let op: float() van 'unknown'/'unavailable' geeft GEEN default —
              die moet expliciet, anders wordt η_uit/vermogen 0 → budgetloos. #}
           {% set flor = states('input_number.accu_reserve_pct') | float(20) %}
-          {% set in_reserve = soc_ok and soc_num <= flor %}
           {% set C = states('input_number.shadow_capaciteit') | float(92) %}
+          {# v1.9.11: deze tak heette in_reserve = `soc <= flor`. Precies op de
+             reserve (SOC == flor) is er geen kWh boven de reserve meer
+             beschikbaar, dus laden is dan het enige zinnige advies. Let op:
+             de live-misser van 28 nov '26 (flor 19, SOC 20 → al in_reserve)
+             kwam door de DUBELE definitie hieronder, die deze grens met het
+             oude `<= flor` overschreef en zo de Laad-tak kunstmatig dempte.
+             Dus: in_reserve bij soc < flor, OF soc ≥ flor zónder onlaadbare
+             kWh (kwh_nog < 0.5 → ook dan is laden/sparen het advies). #}
+          {% set kwh_nog_vroeg = [((soc_num - flor) / 100 * C), 0] | max if soc_ok else 0 %}
+          {% set in_reserve = soc_ok and (soc_num < flor or kwh_nog_vroeg < 0.5) %}
           {% set eta_u = (states('input_number.rendement_ontlaad_pct') | float(90) if has_value('input_number.rendement_ontlaad_pct') else 90.0) / 100 %}
           {% set P = states('input_number.accu_vermogen_uit_kw') | float(5) if has_value('input_number.accu_vermogen_uit_kw') else 5.0 %}
           {# soc_num is AL een float (float(-1)); 'is defined' was altijd true —
@@ -472,6 +481,9 @@ template:
              zónder η, als uitgangspunt — anders wordt het budget dubbel
              gekort en valt de top-verkiezing kunstmatig weg. #}
           {% set kwh_nog = [((soc_num - flor) / 100 * C), 0] | max if soc_ok else 0 %}
+          {# v1.9.11 (hierboven gedefinieerd): in_reserve = soc < flor OF geen
+             onlaadbare kWh boven de reserve. De dubbele definitie hieronder is
+             verwijderd — die overschreef deze grens met het oude `<= flor`. #}
           {# Floor (geen round): afronden naar dichtstbijzijnd kan een uur te
              veel toestaan → SOC zakt onder de reserve. Veilig naar beneden. #}
           {# Bovenkant: nooit méér dure slots verkiezen dan het aantal dat

@@ -1,3 +1,25 @@
+## 2026-11-28 — v1.9.11: fix — dubbele `in_reserve`-definitie demde de Laad-tak op de reservegrens
+
+**Aanleiding**: live op 28 nov '26 verdween het laadadvies rond SOC 20 bij
+flor 19 terwijl het doel vol was en de netprijs onder V+H stond. Oorzaak in
+`shadow/shadow.yaml`: de status-template definieerde `in_reserve` twee keer —
+eerst correct (`soc < flor OF kwh_nog < 0.5`), maar lager in dezelfde template
+overschreef een oude tak (`soc <= flor`) die grens, waardoor `(R2 < 0 or
+in_reserve)` in de Laad-tak onjuist valst werd en de keten doorviel naar de
+prijsketen met bandgedrag.
+
+**Fix**: dubbele definitie verwijderd; één `in_reserve = soc_ok and (soc < flor
+OF kwh_nog_vroeg < 0.5)`. Precies op de reserve (kwh_nog ≈ 0) is er geen
+ontlaadbare kWh boven flor → laden/sparen is dan het enige zinnige advies.
+Commentaar in de template rechtgezet: de 28-nov-misser was de overschrijving,
+niet de grens zelf (SOC 20 > flor 19 was al in_reserve).
+
+**Testimpact**: nieuwe `test_shadow_in_reserve_grens_v1911` (Spaar bij dure
+nu-in op SOC == flor; Spaar bij duur-nu + goedkoop PV-herlaad straks — géén
+blind Laden; Neutraal op SOC 21 buiten de reserve-tak). Suite
+`test_shadow_package.py` 15/15 groen. Tijdelijke DBG-dump uit de template en
+tests gehaald vóór commit.
+
 ## 2026-11-21 — v1.9.10: fix — event-acties in de shadow-package gebruikten `event_type:` (ongeldig veld)
 
 **Aanleiding**: HA 2026.11 meldde beide shadow-automations als
